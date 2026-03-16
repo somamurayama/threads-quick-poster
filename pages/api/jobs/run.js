@@ -97,6 +97,20 @@ export default async function handler(req, res) {
     const results = [];
 
     for (const sch of due || []) {
+      // ── 楽観的ロック: next_run を先に更新して二重実行を防ぐ ──────────────
+      const { data: claimed } = await supabase
+        .from('schedules')
+        .update({
+          next_run: new Date(Date.now() + sch.interval_minutes * 60 * 1000).toISOString(),
+        })
+        .eq('id', sch.id)
+        .eq('next_run', sch.next_run) // 別インスタンスが既に更新済みなら0件
+        .select('id');
+      if (!claimed?.length) {
+        results.push({ schedule: sch.id, ok: true, skipped: true, reason: 'claimed_by_other_instance' });
+        continue;
+      }
+
       // アカウント取得（無効ならスキップ）
       const { data: acct, error: err2 } = await supabase
         .from('accounts')
